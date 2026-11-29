@@ -65,8 +65,8 @@ public function __invoke(string $query): string
             return 'Empty search query provided.';
         }
 
-        // here perter: bump cache key version for AI term expansion and file_two support
-        $cacheKey = 'neuron_rag_search_v6_' . md5(mb_strtolower($cleanQuery));
+        // here perter: bump cache key version for clean scraped URL previews
+        $cacheKey = 'neuron_rag_search_v7_' . md5(mb_strtolower($cleanQuery));
 
         $cachedPayload = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($cleanQuery) {
             $results = $this->runTargetedSearch($cleanQuery);
@@ -78,14 +78,31 @@ public function __invoke(string $query): string
                 $keywords = $this->scrubUtf8((string) (data_get($item, 'keywords') ?? ''));
                 $description = $this->scrubUtf8((string) (data_get($item, 'content') ?? data_get($item, 'description') ?? data_get($item, 'body') ?? ''));
 
-                $urls = array_values(array_filter([
-                    data_get($item, 'url_one'),
-                    data_get($item, 'url_two'),
-                    data_get($item, 'url_three'),
-                    data_get($item, 'url'),
-                    data_get($item, 'link'),
-                ], fn ($u) => is_string($u) && trim($u) !== ''));
-                $urls = array_map(fn ($u) => $this->scrubUtf8(trim((string) $u)), $urls);
+                $urlEntries = [];
+                foreach (['url_one', 'url_two', 'url_three'] as $urlCol) {
+                    $uVal = data_get($item, $urlCol);
+                    if (is_string($uVal) && trim($uVal) !== '') {
+                        $urlEntries[] = [
+                            'label' => str_replace('_', ' ', $urlCol),
+                            'url'   => $this->scrubUtf8(trim($uVal)),
+                        ];
+                    }
+                }
+                foreach (['url', 'link'] as $extraUrlCol) {
+                    $uVal = data_get($item, $extraUrlCol);
+                    if (is_string($uVal) && trim($uVal) !== '') {
+                        $cleanU = $this->scrubUtf8(trim($uVal));
+                        $already = array_filter($urlEntries, static fn (array $e): bool => $e['url'] === $cleanU);
+                        if (empty($already)) {
+                            $urlEntries[] = [
+                                'label' => 'url',
+                                'url'   => $cleanU,
+                            ];
+                        }
+                    }
+                }
+
+                $urls = array_values(array_map(static fn (array $e): string => $e['url'], $urlEntries));
 
                 // here perter: read file_path and file_path_two without pdf_path
                 $fileRaw = data_get($item, 'file_path');
@@ -98,10 +115,18 @@ public function __invoke(string $query): string
                 $primaryUrl = $urls[0] ?? null;
 
                 $urlExcerpts = [];
-                foreach ($urls as $u) {
-                    $excerpt = $this->fetchUrlExcerpt((string) $u);
+                $scrapedUrls = [];
+                foreach ($urlEntries as $entry) {
+                    $u = $entry['url'];
+                    $excerpt = $this->fetchUrlExcerpt($u);
                     if ($excerpt !== '') {
-                        $urlExcerpts[(string) $u] = $this->scrubUtf8($excerpt);
+                        $cleanExcerpt = $this->scrubUtf8($excerpt);
+                        $urlExcerpts[$u] = $cleanExcerpt;
+                        $scrapedUrls[] = [
+                            'label'   => $entry['label'],
+                            'url'     => $u,
+                            'excerpt' => mb_substr($cleanExcerpt, 0, 260) . (mb_strlen($cleanExcerpt) > 260 ? '…' : ''),
+                        ];
                     }
                 }
 
@@ -140,6 +165,7 @@ public function __invoke(string $query): string
                     'url'          => $primaryUrl,
                     'urls'         => $urls,
                     'url_excerpts' => $urlExcerpts,
+                    'scraped_urls' => $scrapedUrls,
                     'file'         => $file,
                     'file_two'     => $fileTwo,
                     'image'        => $image,
@@ -174,6 +200,7 @@ public function __invoke(string $query): string
                     'url'          => null,
                     'urls'         => [],
                     'url_excerpts' => [],
+                    'scraped_urls' => [],
                     'file'         => $isImg ? null : $rel,
                     'file_two'     => null,
                     'image'        => $isImg ? $rel : null,
@@ -199,14 +226,14 @@ public function __invoke(string $query): string
                 ? 'id:' . $rec['id']
                 : ('item:' . md5($rec['title'] . '|' . ($rec['file'] ?? '') . '|' . ($rec['file_two'] ?? '') . '|' . ($rec['image'] ?? '') . '|' . ($rec['url'] ?? '')));
 
-            // here perter: include file_two in captured sources
             static::$capturedSources[$sourceKey] = [
-                'id'       => $rec['id'],
-                'title'    => $this->scrubUtf8((string) $rec['title']),
-                'url'      => $rec['url'] !== null ? $this->scrubUtf8((string) $rec['url']) : null,
-                'file'     => $rec['file'] !== null ? $this->scrubUtf8((string) $rec['file']) : null,
-                'file_two' => isset($rec['file_two']) && $rec['file_two'] !== null ? $this->scrubUtf8((string) $rec['file_two']) : null,
-                'image'    => $rec['image'] !== null ? $this->scrubUtf8((string) $rec['image']) : null,
+                'id'           => $rec['id'],
+                'title'        => $this->scrubUtf8((string) $rec['title']),
+                'url'          => $rec['url'] !== null ? $this->scrubUtf8((string) $rec['url']) : null,
+                'file'         => $rec['file'] !== null ? $this->scrubUtf8((string) $rec['file']) : null,
+                'file_two'     => isset($rec['file_two']) && $rec['file_two'] !== null ? $this->scrubUtf8((string) $rec['file_two']) : null,
+                'image'        => $rec['image'] !== null ? $this->scrubUtf8((string) $rec['image']) : null,
+                'scraped_urls' => $rec['scraped_urls'] ?? [],
             ];
         }
 
@@ -224,7 +251,6 @@ public function __invoke(string $query): string
             if ($rec['description'] !== '') {
                 $line .= ": {$rec['description']}";
             }
-            // here perter: use $rec['urls'] outside the Cache::remember closure
             if (!empty($rec['urls'])) {
                 $line .= " | URLs: " . implode(', ', $rec['urls']);
             }
@@ -239,7 +265,7 @@ public function __invoke(string $query): string
             }
             if (!empty($rec['url_excerpts'])) {
                 foreach ($rec['url_excerpts'] as $u => $ex) {
-                    $line .= "\n  URL Content ({$u}): {$ex}";
+                    $line .= "\n  URL Content ({$u}): " . mb_substr($ex, 0, 900);
                 }
             }
             if (!empty($rec['file_text'])) {
@@ -589,35 +615,66 @@ public function __invoke(string $query): string
         });
     }
 
-    protected function fetchUrlExcerpt(string $url): string
+protected function fetchUrlExcerpt(string $url): string
     {
         $cleanUrl = trim($url);
         if (!preg_match('#^https?://#i', $cleanUrl)) {
             return '';
         }
 
-        $cacheKey = 'chat_v2_url_v2_' . md5($cleanUrl);
+        $path = (string) parse_url($cleanUrl, PHP_URL_PATH);
+        if (preg_match('/\.pdf$/i', $path)) {
+            return 'PDF file linked — text preview skipped.';
+        }
+
+        $cacheKey = 'chat_v2_url_clean_v3_' . md5($cleanUrl);
 
         return (string) Cache::remember($cacheKey, now()->addMinutes(30), function () use ($cleanUrl) {
             try {
-                $res = Http::timeout(4)
-                    ->withHeaders(['User-Agent' => 'LaravelRAGBot/1.0'])
+                $res = Http::timeout(6)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                        'Accept'     => 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+                    ])
                     ->get($cleanUrl);
 
                 if (!$res->successful()) {
                     return '';
                 }
 
-                $body = $this->scrubUtf8((string) $res->body());
-                if ($body === '') {
+                $contentType = strtolower((string) $res->header('Content-Type'));
+                if (
+                    str_contains($contentType, 'application/pdf')
+                    || str_contains($contentType, 'application/octet-stream')
+                    || str_contains($contentType, 'image/')
+                    || str_contains($contentType, 'video/')
+                    || str_contains($contentType, 'audio/')
+                ) {
+                    return 'Attached file linked — text preview skipped.';
+                }
+
+                $body = (string) $res->body();
+                if ($body === '' || str_starts_with(ltrim($body), '%PDF-')) {
                     return '';
                 }
 
-                $withoutScripts = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', ' ', $body) ?? $body;
-                $plain = html_entity_decode(strip_tags($withoutScripts), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $normalized = $this->scrubUtf8(trim(preg_replace('/\s+/u', ' ', $plain) ?? $plain));
+                $withoutNoise = preg_replace(
+                    '#<(script|style|noscript|svg|nav|footer|header|aside|form)[^>]*>.*?</\1>#is',
+                    ' ',
+                    $body
+                ) ?? $body;
 
-                return mb_substr($normalized, 0, 2000);
+                $spacedHtml = preg_replace(
+                    '#<(br|/p|/div|/li|/tr|/h[1-6]|/a|/td|/th|/section|/article)[^>]*>#i',
+                    ' $0 ',
+                    $withoutNoise
+                ) ?? $withoutNoise;
+
+                $plain = html_entity_decode(strip_tags($spacedHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $cleanText = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x{FFFD}]+/u', ' ', $plain) ?? $plain;
+                $normalized = $this->scrubUtf8(trim(preg_replace('/\s+/u', ' ', $cleanText) ?? $cleanText));
+
+                return mb_substr($normalized, 0, 1200);
             } catch (Throwable) {
                 return '';
             }

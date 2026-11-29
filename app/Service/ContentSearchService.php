@@ -27,9 +27,9 @@ class ContentSearchService
      */
 
 
-    public function searchWithRag(
+public function searchWithRag(
         string $query,
-        int $maxContextItems = 5,
+        int $maxContextItems = 30,
         ?string $model = null,
         float $temperature = 0.2,
         bool $includeMedia = true,
@@ -43,16 +43,15 @@ class ContentSearchService
 
         foreach ($searchTerms as $term) {
             $searchFields = [
-                'title'      => $term,
-                'content'    => $term,
-                'keywords'   => $term,
-                'url_one'    => $term,
-                'url_two'    => $term,
-                'url_three'  => $term,
-                'file_path'  => $term,
+                'title'         => $term,
+                'content'       => $term,
+                'keywords'      => $term,
+                'url_one'       => $term,
+                'url_two'       => $term,
+                'url_three'     => $term,
+                'file_path'     => $term,
                 'file_path_two' => $term,
-                'image_path' => $term,
-                
+                'image_path'    => $term,
             ];
 
             try {
@@ -88,8 +87,39 @@ class ContentSearchService
             }
         }
 
-        // Deduplicate by primary key while keeping order
-        $results = $collected->unique('id')->values();
+        // Deduplicate by primary key while keeping order, and build clean URL preview blocks
+        $results = $collected->unique('id')->values()->map(function ($item) {
+            $blocks = [];
+
+            foreach (['url_one', 'url_two', 'url_three'] as $col) {
+                $url = trim((string) ($item->{$col} ?? ''));
+                if ($url === '') {
+                    continue;
+                }
+
+                $excerpt = $this->fetchUrlExcerpt($url);
+                $label = str_replace('_', ' ', $col);
+
+                if ($excerpt !== '') {
+                    // <--- HERE: changed 450 to 260 for a cleaner, shorter card preview
+                    $blocks[] = '<div class="leading-relaxed">'
+                        . '<div class="font-medium text-gray-900">' . e(ucfirst($label)) . ': <a href="' . e($url) . '" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline break-all">' . e($url) . '</a></div>'
+                        . '<div class="text-gray-600 mt-1">' . e(mb_substr($excerpt, 0, 260)) . (mb_strlen($excerpt) > 260 ? '…' : '') . '</div>'
+                        . '</div>';
+                } else {
+                    $blocks[] = '<div class="leading-relaxed">'
+                        . '<div class="font-medium text-gray-900">' . e(ucfirst($label)) . ': <a href="' . e($url) . '" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline break-all">' . e($url) . '</a></div>'
+                        . '<div class="text-gray-500 italic mt-1">No text extracted from URL.</div>'
+                        . '</div>';
+                }
+            }
+
+            $item->scraped_url_html = !empty($blocks)
+                ? implode("\n<hr class=\"my-3 border-gray-300\">\n", $blocks)
+                : null;
+
+            return $item;
+        });
 
         // Scan stored files (including uploads/content/files2) for matching query terms
         $scannedFiles = $this->findMatchingStoredFiles($searchTerms, $maxInlineBytes);
@@ -133,7 +163,7 @@ class ContentSearchService
             'matchedFiles'    => $matchedFiles,
             'standaloneFiles' => $standaloneFiles,
         ];
-    } 
+    }
 
 
 

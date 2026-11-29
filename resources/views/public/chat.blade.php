@@ -142,7 +142,13 @@
             return;
         }
 
-        const withMedia = sources.filter(s => s && (s.image || s.file || s.file_two || s.url));
+        const withMedia = sources.filter(s => s && (
+            s.image
+            || s.file
+            || s.file_two
+            || s.url
+            || (Array.isArray(s.scraped_urls) && s.scraped_urls.length > 0)
+        ));
         if (withMedia.length === 0) {
             mediaBox.classList.add('hidden');
             return;
@@ -209,6 +215,55 @@
 
                 if (linksRow.childNodes.length > 0) {
                     row.appendChild(linksRow);
+                }
+
+                if (Array.isArray(item.scraped_urls) && item.scraped_urls.length > 0) {
+                    const scrapedBox = document.createElement('div');
+                    scrapedBox.className = 'mt-2 p-3 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-700';
+
+                    const scrapedHeading = document.createElement('div');
+                    scrapedHeading.className = 'font-bold uppercase tracking-wider text-gray-500 mb-2';
+                    scrapedHeading.textContent = 'Scraped URL Preview';
+                    scrapedBox.appendChild(scrapedHeading);
+
+                    item.scraped_urls.forEach((su, idx) => {
+                        if (idx > 0) {
+                            const hr = document.createElement('hr');
+                            hr.className = 'my-3 border-gray-300';
+                            scrapedBox.appendChild(hr);
+                        }
+
+                        const entry = document.createElement('div');
+                        entry.className = 'leading-relaxed';
+
+                        const labelLine = document.createElement('div');
+                        labelLine.className = 'font-medium text-gray-900';
+                        const labelText = su.label ? `${String(su.label).charAt(0).toUpperCase()}${String(su.label).slice(1)}: ` : 'URL: ';
+                        labelLine.appendChild(document.createTextNode(labelText));
+
+                        if (su.url && /^https?:\/\//i.test(su.url)) {
+                            const link = document.createElement('a');
+                            link.href = su.url;
+                            link.target = '_blank';
+                            link.rel = 'noopener noreferrer';
+                            link.className = 'text-blue-600 hover:underline break-all';
+                            link.textContent = su.url;
+                            labelLine.appendChild(link);
+                        }
+
+                        entry.appendChild(labelLine);
+
+                        if (su.excerpt) {
+                            const excerptEl = document.createElement('div');
+                            excerptEl.className = 'text-gray-600 mt-1';
+                            excerptEl.textContent = su.excerpt;
+                            entry.appendChild(excerptEl);
+                        }
+
+                        scrapedBox.appendChild(entry);
+                    });
+
+                    row.appendChild(scrapedBox);
                 }
 
                 mediaBox.appendChild(row);
@@ -373,7 +428,6 @@
                 })) : []),
             ];
             renderMediaAttachments(mergedSources);
-
 
         } catch (err) {
             removePendingBubble();

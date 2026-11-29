@@ -70,16 +70,15 @@ class SearchContentsTool extends Tool
 
         foreach ($searchTerms as $term) {
             $searchFields = [
-                'title'      => $term,
-                'content'    => $term,
-                'keywords'   => $term,
-                'url_one'    => $term,
-                'url_two'    => $term,
-                'url_three'  => $term,
-                'file_path'  => $term,
+                'title'         => $term,
+                'content'       => $term,
+                'keywords'      => $term,
+                'url_one'       => $term,
+                'url_two'       => $term,
+                'url_three'     => $term,
+                'file_path'     => $term,
                 'file_path_two' => $term,
-                'image_path' => $term,
-                //'pdf_path'   => $term,
+                'image_path'    => $term,
             ];
 
             try {
@@ -128,20 +127,10 @@ class SearchContentsTool extends Tool
                 $item->url_two ?? null,
                 $item->url_three ?? null,
             ]));
-            //$file = $item->file_path ?? $item->pdf_path ?? null;
+
             $file = $item->file_path ?? $item->file_path_two ?? null;
             $image = $item->image_path ?? null;
-
-            $sourceKey = 'row:' . ($item->id ?? md5((string) ($item->title ?? '')));
-            // here perter: pass file_two along to captured sources for the chat view
-            static::$capturedSources[$sourceKey] = [
-                'id'       => $item->id ?? null,
-                'title'    => (string) ($item->title ?? 'Untitled Record'),
-                'url'      => $urls[0] ?? null,
-                'file'     => is_string($file) && $file !== '' ? ltrim($file, '/') : null,
-                'file_two' => !empty($item->file_path_two) ? ltrim((string) $item->file_path_two, '/') : null,
-                'image'    => is_string($image) && $image !== '' ? ltrim($image, '/') : null,
-            ];
+            $scrapedUrls = [];
 
             $lines = [
                 "ID: {$item->id}",
@@ -152,10 +141,19 @@ class SearchContentsTool extends Tool
 
             if (!empty($urls)) {
                 $lines[] = "URLs: " . implode(', ', $urls);
-                foreach ($urls as $u) {
-                    $excerpt = $this->fetchUrlExcerpt((string) $u);
+                foreach (['url_one', 'url_two', 'url_three'] as $uCol) {
+                    $u = trim((string) ($item->{$uCol} ?? ''));
+                    if ($u === '') {
+                        continue;
+                    }
+                    $excerpt = $this->fetchUrlExcerpt($u);
                     if ($excerpt !== '') {
-                        $lines[] = "URL Content ({$u}): {$excerpt}";
+                        $lines[] = "URL Content ({$u}): " . mb_substr($excerpt, 0, 900);
+                        $scrapedUrls[] = [
+                            'label'   => str_replace('_', ' ', $uCol),
+                            'url'     => $u,
+                            'excerpt' => mb_substr($excerpt, 0, 260) . (mb_strlen($excerpt) > 260 ? '…' : ''),
+                        ];
                     }
                 }
             }
@@ -175,18 +173,21 @@ class SearchContentsTool extends Tool
                     $lines[] = "Extracted File 2 Text: " . mb_substr($docTextTwo, 0, 2500);
                 }
             }
-            /*
-            if (!empty($item->pdf_path)) {
-                $lines[] = "PDF: {$item->pdf_path}";
-                $pdfText = $this->extractStoredFileText((string) $item->pdf_path);
-                if ($pdfText !== '') {
-                    $lines[] = "Extracted PDF Text: " . mb_substr($pdfText, 0, 2500);
-                }
-            }
-            */
+
             if (!empty($item->image_path)) {
                 $lines[] = "Image: {$item->image_path}";
             }
+
+            $sourceKey = 'row:' . ($item->id ?? md5((string) ($item->title ?? '')));
+            static::$capturedSources[$sourceKey] = [
+                'id'           => $item->id ?? null,
+                'title'        => (string) ($item->title ?? 'Untitled Record'),
+                'url'          => $urls[0] ?? null,
+                'file'         => is_string($file) && $file !== '' ? ltrim($file, '/') : null,
+                'file_two'     => !empty($item->file_path_two) ? ltrim((string) $item->file_path_two, '/') : null,
+                'image'        => is_string($image) && $image !== '' ? ltrim($image, '/') : null,
+                'scraped_urls' => $scrapedUrls,
+            ];
 
             $blocks[] = implode("\n", $lines);
         }
@@ -195,16 +196,15 @@ class SearchContentsTool extends Tool
             $rel = ltrim((string) $mf['relative_path'], '/');
             $ext = strtolower((string) ($mf['extension'] ?? ''));
             $isImg = in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true);
-            // here perter: flag standalone files2 items in captured sources
             $isFiles2 = !empty($mf['is_files2']);
 
             $sourceKey = 'file:' . md5($rel);
             static::$capturedSources[$sourceKey] = [
-                'id'       => null,
-                'title'    => (string) $mf['filename'],
-                'url'      => null,
-                'file'     => $isImg ? null : $rel,
-                'image'    => $isImg ? $rel : null,
+                'id'        => null,
+                'title'     => (string) $mf['filename'],
+                'url'       => null,
+                'file'      => $isImg ? null : $rel,
+                'image'     => $isImg ? $rel : null,
                 'is_files2' => $isFiles2,
             ];
 
@@ -446,35 +446,66 @@ class SearchContentsTool extends Tool
         });
     }
 
-    protected function fetchUrlExcerpt(string $url): string
+protected function fetchUrlExcerpt(string $url): string
     {
         $cleanUrl = trim($url);
         if (!preg_match('#^https?://#i', $cleanUrl)) {
             return '';
         }
 
-        $cacheKey = 'chat_v1_url_' . md5($cleanUrl);
+        $path = (string) parse_url($cleanUrl, PHP_URL_PATH);
+        if (preg_match('/\.pdf$/i', $path)) {
+            return 'PDF file linked — text preview skipped.';
+        }
+
+        $cacheKey = 'chat_v1_url_clean_' . md5($cleanUrl);
 
         return (string) Cache::remember($cacheKey, now()->addMinutes(30), function () use ($cleanUrl) {
             try {
-                $res = Http::timeout(4)
-                    ->withHeaders(['User-Agent' => 'LaravelRAGBot/1.0'])
+                $res = Http::timeout(6)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                        'Accept'     => 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+                    ])
                     ->get($cleanUrl);
 
                 if (!$res->successful()) {
                     return '';
                 }
 
+                $contentType = strtolower((string) $res->header('Content-Type'));
+                if (
+                    str_contains($contentType, 'application/pdf')
+                    || str_contains($contentType, 'application/octet-stream')
+                    || str_contains($contentType, 'image/')
+                    || str_contains($contentType, 'video/')
+                    || str_contains($contentType, 'audio/')
+                ) {
+                    return 'Attached file linked — text preview skipped.';
+                }
+
                 $body = (string) $res->body();
-                if ($body === '') {
+                if ($body === '' || str_starts_with(ltrim($body), '%PDF-')) {
                     return '';
                 }
 
-                $withoutScripts = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', ' ', $body) ?? $body;
-                $plain = html_entity_decode(strip_tags($withoutScripts), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $normalized = trim(preg_replace('/\s+/u', ' ', $plain) ?? $plain);
+                $withoutNoise = preg_replace(
+                    '#<(script|style|noscript|svg|nav|footer|header|aside|form)[^>]*>.*?</\1>#is',
+                    ' ',
+                    $body
+                ) ?? $body;
 
-                return mb_substr($normalized, 0, 2000);
+                $spacedHtml = preg_replace(
+                    '#<(br|/p|/div|/li|/tr|/h[1-6]|/a|/td|/th|/section|/article)[^>]*>#i',
+                    ' $0 ',
+                    $withoutNoise
+                ) ?? $withoutNoise;
+
+                $plain = html_entity_decode(strip_tags($spacedHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $cleanText = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x{FFFD}]+/u', ' ', $plain) ?? $plain;
+                $normalized = trim(preg_replace('/\s+/u', ' ', $cleanText) ?? $cleanText);
+
+                return mb_substr($normalized, 0, 1200);
             } catch (Throwable) {
                 return '';
             }

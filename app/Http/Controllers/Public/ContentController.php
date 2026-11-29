@@ -28,7 +28,7 @@ class ContentController extends Controller
     /**
      * Handle GET (initial page load) and POST (search submission) for public RAG search.
      */
-public function searchgemini1(SearchContentRequest $request): View
+    public function searchgemini1(SearchContentRequest $request): View
     {
         $validated = $request->validated();
         $query = trim((string) ($validated['q'] ?? ''));
@@ -37,8 +37,8 @@ public function searchgemini1(SearchContentRequest $request): View
             return view('public.searchgemini1');
         }
 
-        // Include up to 20 context items for Gemini synthesis
-        $maxContextItems = 20;
+        // Include up to 30 context items for Gemini synthesis
+        $maxContextItems = 30;
         $model = config('central.default_model');
         $temperature = 0.2;
         $includeMedia = true;
@@ -190,4 +190,8 @@ public function searchgemini1(SearchContentRequest $request): View
 
         return $formatted;
     }
+
+
+
+    
 }

@@ -188,7 +188,6 @@
                     chipsWrap.appendChild(fLink);
                 }
 
-                // here perter: render second file link when present
                 if (src.file_two) {
                     const f2Link = document.createElement('a');
                     f2Link.href = toAssetUrl(src.file_two);
@@ -210,13 +209,63 @@
                     imgBox.appendChild(img);
                     dbBox.appendChild(imgBox);
                 }
+
+                if (Array.isArray(src.scraped_urls) && src.scraped_urls.length > 0) {
+                    const scrapedBox = document.createElement('div');
+                    scrapedBox.className = 'w-full mt-2 p-3 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-700';
+
+                    const scrapedHeading = document.createElement('div');
+                    scrapedHeading.className = 'font-bold uppercase tracking-wider text-gray-500 mb-2';
+                    scrapedHeading.textContent = 'Scraped URL Preview';
+                    scrapedBox.appendChild(scrapedHeading);
+
+                    src.scraped_urls.forEach((su, idx) => {
+                        if (idx > 0) {
+                            const hr = document.createElement('hr');
+                            hr.className = 'my-3 border-gray-300';
+                            scrapedBox.appendChild(hr);
+                        }
+
+                        const entry = document.createElement('div');
+                        entry.className = 'leading-relaxed';
+
+                        const labelLine = document.createElement('div');
+                        labelLine.className = 'font-medium text-gray-900';
+                        const labelText = su.label
+                            ? `${String(su.label).charAt(0).toUpperCase()}${String(su.label).slice(1)}: `
+                            : 'URL: ';
+                        labelLine.appendChild(document.createTextNode(labelText));
+
+                        if (su.url && /^https?:\/\//i.test(su.url)) {
+                            const link = document.createElement('a');
+                            link.href = su.url;
+                            link.target = '_blank';
+                            link.rel = 'noopener noreferrer';
+                            link.className = 'text-blue-600 hover:underline break-all';
+                            link.textContent = su.url;
+                            labelLine.appendChild(link);
+                        }
+
+                        entry.appendChild(labelLine);
+
+                        if (su.excerpt) {
+                            const excerptEl = document.createElement('div');
+                            excerptEl.className = 'text-gray-600 mt-1';
+                            excerptEl.textContent = su.excerpt;
+                            entry.appendChild(excerptEl);
+                        }
+
+                        scrapedBox.appendChild(entry);
+                    });
+
+                    dbBox.appendChild(scrapedBox);
+                }
             });
 
             dbBox.appendChild(chipsWrap);
             container.appendChild(dbBox);
         }
 
-        // here perter: render free files (files2) in their own blue-bordered section with an H1
         if (freeFiles.length > 0) {
             const freeBox = document.createElement('div');
             freeBox.className = 'border-2 border-blue-500 rounded-lg p-3 bg-white space-y-2';
@@ -380,7 +429,6 @@
             const data = await postJson(payload);
             removePendingBubble();
 
-            // here perter: merge standaloneFiles into the assistant bubble sources so buildSourcesElement renders the blue section
             const combinedSources = [
                 ...(Array.isArray(data.sources) ? data.sources : []),
                 ...(Array.isArray(data.standaloneFiles) ? data.standaloneFiles.map(sf => ({

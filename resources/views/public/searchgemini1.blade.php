@@ -113,6 +113,20 @@
                     <h3 class="text-xl font-bold text-gray-900 mb-2">{{ $item->title }}</h3>
                     <p class="text-gray-700 whitespace-pre-line mb-3">{{ $item->content }}</p>
 
+
+                    @if(!empty($item->scraped_url_html))
+                        <div class="mt-3 mb-4 p-3.5 rounded-lg bg-gray-50 border border-gray-200 text-sm text-gray-700 [&_hr]:my-3 [&_hr]:border-gray-300">
+                            <div class="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Scraped URL Preview</div>
+                            {!! $item->scraped_url_html !!}
+                        </div>
+                    @endif
+
+                    @if(!empty($item->description))
+                        <div class="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3 mb-3 space-y-2">
+                            {!! $item->description !!}
+                        </div>
+                    @endif
+
                     @if($imgPath)
                         <div class="mb-4">
                             <img
